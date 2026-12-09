@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';" />
+  <title>PQEnc — Offline Post-Quantum Hybrid Encryption</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>PQEnc</h1>
+        <p data-i18n="subtitle">Single-file offline post-quantum asymmetric encryption · Memory-only, zero network requests</p>
+        <div class="badges">
+          <span class="badge ok" data-i18n="badgeHybrid">X-Wing (X25519 + ML-KEM-768)</span>
+          <span class="badge">AES-256-GCM</span>
+          <span class="badge">HKDF-SHA256</span>
+          <span class="badge" data-i18n="badgeZeroNet">CSP Zero-Network</span>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <div class="lang-switch" role="group" aria-label="Language selector">
+          <button class="lang-btn active" data-lang="en" type="button">EN</button>
+          <button class="lang-btn" data-lang="zh" type="button">中文</button>
+          <button class="lang-btn" data-lang="ja" type="button">日本語</button>
+        </div>
+
+        <div class="identity-pill">
+          <span id="id-dot" class="identity-dot"></span>
+          <div>
+            <div id="id-label">No private key loaded</div>
+            <div id="id-fp" style="font-family: var(--mono); color: var(--muted); font-size: 11px;">Generate or import a key</div>
+          </div>
+          <button id="btn-clear-mem" class="btn danger sm hidden" type="button" data-i18n="btnClearMem">Clear Key</button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="keys" type="button" data-i18n="tabKeys">1. My Keys</button>
+      <button class="tab-btn" data-tab="encrypt" type="button" data-i18n="tabEncrypt">2. Encrypt (Send)</button>
+      <button class="tab-btn" data-tab="decrypt" type="button" data-i18n="tabDecrypt">3. Decrypt (Receive)</button>
+    </nav>
+
+    <!-- TAB 1: KEYS -->
+    <section id="panel-keys" class="panel active">
+      <div class="card">
+        <h2 data-i18n="keysCardTitle">Generate / View Identity</h2>
+        <p class="desc" data-i18n="keysCardDesc">Generate a post-quantum hybrid key pair: share the public key freely online while keeping the private key strictly in memory.</p>
+        <div class="row" style="margin-top: 0;">
+          <button id="btn-keygen" class="btn primary" type="button" data-i18n="btnKeygen">Generate New Key Pair</button>
+        </div>
+
+        <div id="active-key-section" class="hidden" style="margin-top: 16px;">
+          <label data-i18n="myFpLabel">My Public Key Fingerprint (verify first 16 chars via voice / out-of-band channel)</label>
+          <div class="fingerprint-box">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <div id="my-fp-short" class="fingerprint-short"></div>
+              <button id="btn-copy-fp" class="btn sm" type="button" data-i18n="btnCopyFp">Copy Short Fingerprint</button>
+            </div>
+            <div id="my-fp-full" class="fingerprint-full"></div>
+          </div>
+
+          <div class="field">
+            <label for="my-pubkey" data-i18n="myPubLabel">My Public Key (send to others so they can encrypt to you)</label>
+            <textarea id="my-pubkey" readonly rows="7"></textarea>
+            <div class="row">
+              <button id="btn-copy-pub" class="btn" type="button" data-i18n="btnCopyPub">Copy Public Key</button>
+              <button id="btn-dl-pub" class="btn" type="button" data-i18n="btnDlPub">Download .pub</button>
+              <span id="my-pub-meta" class="meta"></span>
+            </div>
+          </div>
+
+          <div class="field" style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <label for="export-pass" data-i18n="exportPrivLabel">Export Encrypted Private Key Backup (protected with scrypt + AES-256-GCM)</label>
+            <div class="row-split">
+              <input id="export-pass" type="password" data-i18n-placeholder="exportPassPlaceholder" placeholder="Enter a strong passphrase to encrypt your private key backup" autocomplete="new-password" />
+              <button id="btn-export-priv" class="btn" type="button" data-i18n="btnExportPriv">Export Encrypted Key</button>
+            </div>
+            <div id="exported-priv-wrap" class="hidden" style="margin-top: 10px;">
+              <textarea id="exported-priv" readonly rows="5"></textarea>
+              <div class="row">
+                <button id="btn-copy-priv" class="btn" type="button" data-i18n="btnCopyPriv">Copy Encrypted Key</button>
+                <button id="btn-dl-priv" class="btn" type="button" data-i18n="btnDlPriv">Download .key</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="keys-status" class="status"></div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="importCardTitle">Import Encrypted Private Key</h2>
+        <p class="desc">
+          <span data-i18n="importCardDescBefore">Paste a previously exported </span><code>PQENC PRIVATE KEY</code><span data-i18n="importCardDescMid"> block or open a local </span><code>.key</code><span data-i18n="importCardDescAfter"> file, then unlock it with your passphrase.</span>
+        </p>
+        <div class="field">
+          <label for="import-priv" data-i18n="importPrivLabel">Encrypted Private Key</label>
+          <textarea id="import-priv" rows="5" placeholder="-----BEGIN PQENC PRIVATE KEY-----&#10;...&#10;-----END PQENC PRIVATE KEY-----"></textarea>
+        </div>
+        <div class="row-split">
+          <input id="import-pass" type="password" data-i18n-placeholder="importPassPlaceholder" placeholder="Enter private key passphrase" autocomplete="current-password" />
+          <button id="btn-import-priv" class="btn primary" type="button" data-i18n="btnImportPriv">Unlock &amp; Load</button>
+          <button id="btn-load-keyfile" class="btn" type="button" data-i18n="btnLoadKeyfile">Open .key File</button>
+          <input id="file-key-input" type="file" accept=".key,.txt" class="hidden" />
+        </div>
+        <div id="import-status" class="status"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ENCRYPT -->
+    <section id="panel-encrypt" class="panel">
+      <div class="card">
+        <h2 data-i18n="encCardTitle">Encrypt Message for Recipient</h2>
+        <p class="desc" data-i18n="encCardDesc">Paste the recipient public key, verify its short fingerprint to prevent MITM substitution, then encrypt your message.</p>
+
+        <div class="field">
+          <label for="enc-recipient-pub" data-i18n="encRecipientPubLabel">Recipient Public Key (PQENC PUBLIC KEY)</label>
+          <textarea id="enc-recipient-pub" rows="6" placeholder="-----BEGIN PQENC PUBLIC KEY-----&#10;...&#10;-----END PQENC PUBLIC KEY-----"></textarea>
+          <div id="enc-fp-box" class="fingerprint-box hidden">
+            <div style="font-size: 12px; color: var(--muted); margin-bottom: 2px;" data-i18n="encFpRecognized">Recipient fingerprint detected (verify with recipient before sending):</div>
+            <div id="enc-fp-short" class="fingerprint-short" style="font-size: 16px;"></div>
+            <div id="enc-fp-full" class="fingerprint-full"></div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="enc-plaintext" data-i18n="encPlaintextLabel">Plaintext Message</label>
+          <textarea id="enc-plaintext" class="plain" rows="5" data-i18n-placeholder="encPlaintextPlaceholder" placeholder="Enter confidential message..."></textarea>
+        </div>
+
+        <div class="row">
+          <button id="btn-encrypt" class="btn primary" type="button" data-i18n="btnEncrypt">Encrypt Message</button>
+          <button id="btn-enc-clear" class="btn" type="button" data-i18n="btnClear">Clear</button>
+        </div>
+
+        <div id="enc-status" class="status"></div>
+
+        <div id="enc-output-wrap" class="field hidden" style="margin-top: 16px;">
+          <label for="enc-ciphertext" data-i18n="encCiphertextLabel">Ciphertext Output (safe to copy &amp; paste over email, chat, or any untrusted channel)</label>
+          <textarea id="enc-ciphertext" readonly rows="8"></textarea>
+          <div class="row">
+            <button id="btn-copy-ct" class="btn primary" type="button" data-i18n="btnCopyCt">Copy Ciphertext</button>
+            <span id="enc-meta" class="meta"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: DECRYPT -->
+    <section id="panel-decrypt" class="panel">
+      <div class="card">
+        <h2 data-i18n="decCardTitle">Decrypt Received Message</h2>
+        <p class="desc">
+          <span data-i18n="decCardDescBefore">Paste the received </span><code>PQENC MESSAGE</code><span data-i18n="decCardDescAfter"> block below to decrypt and verify integrity using the private key loaded in memory.</span>
+        </p>
+
+        <div class="field">
+          <label for="dec-ciphertext" data-i18n="decCiphertextLabel">Ciphertext (PQENC MESSAGE)</label>
+          <textarea id="dec-ciphertext" rows="8" placeholder="-----BEGIN PQENC MESSAGE-----&#10;...&#10;-----END PQENC MESSAGE-----"></textarea>
+        </div>
+
+        <div class="row">
+          <button id="btn-decrypt" class="btn primary" type="button" data-i18n="btnDecrypt">Decrypt Message</button>
+          <button id="btn-dec-clear" class="btn" type="button" data-i18n="btnClear">Clear</button>
+        </div>
+
+        <div id="dec-status" class="status"></div>
+
+        <div id="dec-output-wrap" class="field hidden" style="margin-top: 16px;">
+          <label for="dec-plaintext" data-i18n="decPlaintextLabel">Decrypted Plaintext (AES-256-GCM integrity verified)</label>
+          <textarea id="dec-plaintext" class="plain" readonly rows="6"></textarea>
+          <div class="row">
+            <button id="btn-copy-pt" class="btn" type="button" data-i18n="btnCopyPt">Copy Plaintext</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <strong data-i18n="footerTitle">Security Notice:</strong><span data-i18n="footerPart1"> This page enforces a strict CSP (</span><code>default-src 'none'</code><span data-i18n="footerPart2">) that blocks all network requests. Keys and plaintext are never written to </span><code>localStorage</code><span data-i18n="footerPart3"> or </span><code>Cookie</code><span data-i18n="footerPart4"> and are cleared when the tab closes. For best security, open this file offline in an </span><strong data-i18n="footerStrong">incognito window with extensions disabled</strong><span data-i18n="footerPart5">, and verify both the file </span><code>SHA-256</code><span data-i18n="footerPart6"> hash and recipient fingerprint via an independent channel.</span>
+    </footer>
+  </div>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>

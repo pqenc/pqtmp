@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build single-file HTML
+        run: pnpm build
+
+      - name: Verify checksum
+        run: |
+          cd dist
+          sha256sum -c pqenc.html.sha256
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/pqenc.html
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          FULL_HASH=$(cut -d' ' -f1 dist/pqenc.html.sha256)
+          SHORT_HASH=$(printf '%s' "$FULL_HASH" | cut -c1-16 | tr '[:lower:]' '[:upper:]' | sed 's/.\{4\}/&-/g; s/-$//')
+          FILE_SIZE=$(wc -c < dist/pqenc.html | tr -d ' ')
+
+          cat <<EOF > release-notes.md
+          ### Offline Single-File HTML Artifact
+
+          - **File**: \`pqenc.html\` (${FILE_SIZE} bytes)
+          - **SHA-256 (short)**: \`${SHORT_HASH}\`
+          - **SHA-256 (full)**: \`${FULL_HASH}\`
+
+          ### Verify Integrity & Build Provenance
+
+          \`\`\`bash
+          # 1. Verify SHA-256 checksum (macOS / Linux)
+          shasum -a 256 -c pqenc.html.sha256
+          # or: sha256sum -c pqenc.html.sha256
+
+          # 2. Verify SLSA build provenance attestation
+          gh attestation verify pqenc.html --repo ${{ github.repository }}
+          \`\`\`
+          EOF
+
+          gh release create "$TAG_NAME" \
+            dist/pqenc.html \
+            dist/pqenc.html.sha256 \
+            --title "$TAG_NAME" \
+            --notes-file release-notes.md
