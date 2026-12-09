@@ -1,6 +1,5 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
-import { scryptAsync } from '@noble/hashes/scrypt.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 
@@ -12,15 +11,10 @@ const XWING_CT_LEN = 1120;
 
 const GCM_NONCE_LEN = 12;
 const GCM_TAG_LEN = 16;
-const SCRYPT_SALT_LEN = 16;
-const DEFAULT_SCRYPT_LOG_N = 15; // N = 32768
-const MIN_SCRYPT_LOG_N = 12;
-const MAX_SCRYPT_LOG_N = 20;
 
 const HKDF_INFO = new TextEncoder().encode('pqenc-v1-xwing-aes256gcm');
 
 export const ARMOR_PUBLIC_KEY = 'PQENC PUBLIC KEY';
-export const ARMOR_PRIVATE_KEY = 'PQENC PRIVATE KEY';
 export const ARMOR_MESSAGE = 'PQENC MESSAGE';
 
 export interface Fingerprint {
@@ -161,105 +155,6 @@ export function generateKeyPair(): KeyPair {
     publicKeyArmor: formatPublicKey(publicKey),
     fingerprint: computePublicKeyFingerprint(publicKey),
   };
-}
-
-export function deriveKeyPairFromSecret(secretKey: Uint8Array): KeyPair {
-  if (secretKey.length !== XWING_SK_LEN) {
-    throw new Error(`Invalid secret key length: expected ${XWING_SK_LEN} bytes`);
-  }
-  const skCopy = new Uint8Array(secretKey);
-  const publicKey = ml_kem768_x25519.getPublicKey(skCopy);
-  return {
-    publicKey,
-    secretKey: skCopy,
-    publicKeyArmor: formatPublicKey(publicKey),
-    fingerprint: computePublicKeyFingerprint(publicKey),
-  };
-}
-
-export async function exportPrivateKey(
-  secretKey: Uint8Array,
-  passphrase: string,
-  logN = DEFAULT_SCRYPT_LOG_N,
-): Promise<string> {
-  if (secretKey.length !== XWING_SK_LEN) {
-    throw new Error(`Invalid secret key length: expected ${XWING_SK_LEN} bytes`);
-  }
-  if (!passphrase || passphrase.length === 0) {
-    throw new Error('Passphrase is required to export private key');
-  }
-  if (!Number.isInteger(logN) || logN < MIN_SCRYPT_LOG_N || logN > MAX_SCRYPT_LOG_N) {
-    throw new Error(`Invalid scrypt logN parameter: ${logN}`);
-  }
-
-  const salt = randomBytes(SCRYPT_SALT_LEN);
-  const nonce = randomBytes(GCM_NONCE_LEN);
-  const header = concatBytes(new Uint8Array([PROTOCOL_VERSION, logN]), salt, nonce);
-
-  const kdfKey = await scryptAsync(utf8Encoder.encode(passphrase), salt, {
-    N: 1 << logN,
-    r: 8,
-    p: 1,
-    dkLen: 32,
-  });
-
-  try {
-    const encrypted = gcm(kdfKey, nonce, header).encrypt(secretKey);
-    return encodeArmor(ARMOR_PRIVATE_KEY, concatBytes(header, encrypted));
-  } finally {
-    zeroize(kdfKey);
-  }
-}
-
-export async function importPrivateKey(
-  privateKeyArmor: string,
-  passphrase: string,
-): Promise<KeyPair> {
-  if (!passphrase || passphrase.length === 0) {
-    throw new Error('Passphrase is required to unlock private key');
-  }
-
-  const packet = decodeArmor(ARMOR_PRIVATE_KEY, privateKeyArmor);
-  const headerLen = 2 + SCRYPT_SALT_LEN + GCM_NONCE_LEN; // 30 bytes
-  const expectedLen = headerLen + XWING_SK_LEN + GCM_TAG_LEN; // 78 bytes
-
-  if (packet.length !== expectedLen) {
-    throw new Error('Invalid encrypted private key length');
-  }
-  if (packet[0] !== PROTOCOL_VERSION) {
-    throw new Error(`Unsupported private key version: ${packet[0]}`);
-  }
-
-  const logN = packet[1];
-  if (logN < MIN_SCRYPT_LOG_N || logN > MAX_SCRYPT_LOG_N) {
-    throw new Error(`Unsupported scrypt cost parameter: ${logN}`);
-  }
-
-  const header = packet.subarray(0, headerLen);
-  const salt = packet.subarray(2, 2 + SCRYPT_SALT_LEN);
-  const nonce = packet.subarray(2 + SCRYPT_SALT_LEN, headerLen);
-  const ciphertext = packet.subarray(headerLen);
-
-  const kdfKey = await scryptAsync(utf8Encoder.encode(passphrase), salt, {
-    N: 1 << logN,
-    r: 8,
-    p: 1,
-    dkLen: 32,
-  });
-
-  try {
-    let secretKey: Uint8Array;
-    try {
-      secretKey = gcm(kdfKey, nonce, header).decrypt(ciphertext);
-    } catch {
-      throw new Error('Failed to unlock private key: wrong passphrase or corrupted key');
-    }
-    const kp = deriveKeyPairFromSecret(secretKey);
-    zeroize(secretKey);
-    return kp;
-  } finally {
-    zeroize(kdfKey);
-  }
 }
 
 export function encryptMessage(recipientPublicKeyArmor: string, plaintext: string): string {

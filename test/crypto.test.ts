@@ -5,15 +5,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ARMOR_MESSAGE,
-  ARMOR_PRIVATE_KEY,
   ARMOR_PUBLIC_KEY,
   decodeArmor,
   decryptMessage,
   encodeArmor,
   encryptMessage,
-  exportPrivateKey,
   generateKeyPair,
-  importPrivateKey,
   parsePublicKey,
   zeroize,
 } from '../src/crypto.ts';
@@ -86,34 +83,6 @@ test('public key armor parsing and fingerprint formatting', () => {
   const parsed = parsePublicKey(`  \n${alice.publicKeyArmor}\n  `);
   assert.deepEqual(parsed.publicKey, alice.publicKey);
   assert.deepEqual(parsed.fingerprint, alice.fingerprint);
-});
-
-test('passphrase-protected private key export and import round-trip', async () => {
-  const bob = generateKeyPair();
-  const secretMessage = encryptMessage(bob.publicKeyArmor, 'hello after backup restore');
-
-  // Use logN=12 in unit tests for fast execution; production defaults to logN=15
-  const exported = await exportPrivateKey(bob.secretKey, 'correct-horse-battery-staple', 12);
-  assert.ok(exported.includes(`-----BEGIN ${ARMOR_PRIVATE_KEY}-----`));
-
-  const restored = await importPrivateKey(exported, 'correct-horse-battery-staple');
-  assert.deepEqual(restored.secretKey, bob.secretKey);
-  assert.deepEqual(restored.publicKey, bob.publicKey);
-  assert.deepEqual(restored.fingerprint, bob.fingerprint);
-  assert.equal(decryptMessage(restored.secretKey, secretMessage), 'hello after backup restore');
-
-  await assert.rejects(
-    () => importPrivateKey(exported, 'wrong-passphrase'),
-    /wrong passphrase/,
-  );
-
-  // Tamper with exported private key
-  const raw = decodeArmor(ARMOR_PRIVATE_KEY, exported);
-  raw[raw.length - 1] ^= 0xff;
-  await assert.rejects(
-    () => importPrivateKey(encodeArmor(ARMOR_PRIVATE_KEY, raw), 'correct-horse-battery-staple'),
-    /wrong passphrase or corrupted key/,
-  );
 });
 
 test('zeroize wipes sensitive buffer', () => {

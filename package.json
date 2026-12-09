@@ -1,6 +1,6 @@
 {
   "name": "pqenc-html",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Offline single-file HTML post-quantum hybrid asymmetric encryption tool (X25519 + ML-KEM-768 + AES-256-GCM)",
   "type": "module",
   "packageManager": "pnpm@12.21.0",

@@ -1,9 +1,7 @@
 import {
   decryptMessage,
   encryptMessage,
-  exportPrivateKey,
   generateKeyPair,
-  importPrivateKey,
   parsePublicKey,
   zeroize,
   type KeyPair,
@@ -15,35 +13,195 @@ import {
   type Translations,
 } from './i18n.ts';
 
-let activeKeyPair: KeyPair | null = null;
+let myKeyPair: KeyPair | null = null;
+let peerPubArmor: string | null = null;
 let currentLocale: Locale = detectInitialLocale();
-let lastEncStats: { chars: number; ms: number } | null = null;
+let lastEditSource: 'plaintext' | 'ciphertext' | null = null;
+let isSyncing = false;
+let plainTimer: number | undefined;
+let cipherTimer: number | undefined;
 
-type StatusType = 'ok' | 'err' | 'info';
-const activeStatuses = new Map<string, { type: StatusType; render: (t: Translations) => string }>();
+type PillKind = 'ok' | 'warn' | 'err';
+const pillState = new Map<string, { kind: PillKind; render: (tr: Translations) => string; title?: string }>();
+const copyTimers = new WeakMap<HTMLButtonElement, number>();
 
 function t(): Translations {
   return TRANSLATIONS[currentLocale];
 }
 
-function $(id: string): HTMLElement {
+function $<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element: #${id}`);
-  return el;
+  return el as T;
 }
 
-function showStatus(id: string, type: StatusType, render: (tr: Translations) => string): void {
-  activeStatuses.set(id, { type, render });
+function setPill(id: string, kind: PillKind, render: (tr: Translations) => string, title?: string): void {
+  pillState.set(id, { kind, render, title });
   const el = $(id);
-  el.className = `status show ${type}`;
+  el.className = `pill ${kind}`;
   el.textContent = render(t());
+  el.title = title ?? '';
 }
 
-function clearStatus(id: string): void {
-  activeStatuses.delete(id);
+function clearPill(id: string): void {
+  pillState.delete(id);
   const el = $(id);
-  el.className = 'status';
+  el.className = 'pill hidden';
   el.textContent = '';
+  el.title = '';
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function flashCopied(btn: HTMLButtonElement): void {
+  const prevTimer = copyTimers.get(btn);
+  if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+  btn.textContent = t().btnCopied;
+  const timer = window.setTimeout(() => {
+    copyTimers.delete(btn);
+    btn.textContent = t().btnCopy;
+  }, 1400);
+  copyTimers.set(btn, timer);
+}
+
+function renderMyKey(): void {
+  if (!myKeyPair) return;
+  const myPubEl = $<HTMLTextAreaElement>('my-pub');
+  const myFpEl = $<HTMLButtonElement>('my-fp');
+
+  myPubEl.value = myKeyPair.publicKeyArmor;
+  myFpEl.textContent = myKeyPair.fingerprint.short;
+  myFpEl.title = `${t().fpCopyTitle}\nSHA-256: ${myKeyPair.fingerprint.full}`;
+}
+
+function regenerateKeyPair(): void {
+  if (myKeyPair) {
+    zeroize(myKeyPair.secretKey);
+  }
+  myKeyPair = generateKeyPair();
+  renderMyKey();
+
+  // If current plaintext was decrypted using the old private key, clear stale content.
+  if (lastEditSource === 'ciphertext') {
+    isSyncing = true;
+    $<HTMLTextAreaElement>('plaintext').value = '';
+    $<HTMLTextAreaElement>('ciphertext').value = '';
+    isSyncing = false;
+    lastEditSource = null;
+    clearPill('plain-status');
+    clearPill('cipher-status');
+  }
+}
+
+function parsePeerKeyInput(): void {
+  const raw = $<HTMLTextAreaElement>('peer-pub').value.trim();
+  if (!raw) {
+    peerPubArmor = null;
+    clearPill('peer-status');
+    return;
+  }
+
+  try {
+    const { fingerprint } = parsePublicKey(raw);
+    peerPubArmor = raw;
+    const fp = fingerprint;
+    setPill('peer-status', 'ok', () => fp.short, `SHA-256: ${fp.full}`);
+  } catch {
+    peerPubArmor = null;
+    setPill('peer-status', 'err', (tr) => tr.statusInvalidKey);
+  }
+}
+
+function syncFromPlaintext(): void {
+  if (isSyncing) return;
+  lastEditSource = 'plaintext';
+
+  const plain = $<HTMLTextAreaElement>('plaintext').value;
+  const cipherEl = $<HTMLTextAreaElement>('ciphertext');
+
+  clearPill('plain-status');
+
+  if (!plain) {
+    isSyncing = true;
+    cipherEl.value = '';
+    isSyncing = false;
+    clearPill('cipher-status');
+    return;
+  }
+
+  if (!peerPubArmor) {
+    isSyncing = true;
+    cipherEl.value = '';
+    isSyncing = false;
+    setPill('cipher-status', 'warn', (tr) => tr.statusNeedPeerKey);
+    return;
+  }
+
+  try {
+    const armored = encryptMessage(peerPubArmor, plain);
+    isSyncing = true;
+    cipherEl.value = armored;
+    isSyncing = false;
+    setPill('cipher-status', 'ok', (tr) => tr.statusEncrypted);
+  } catch {
+    isSyncing = true;
+    cipherEl.value = '';
+    isSyncing = false;
+    setPill('cipher-status', 'err', (tr) => tr.statusInvalidKey);
+  }
+}
+
+function syncFromCiphertext(): void {
+  if (isSyncing) return;
+  lastEditSource = 'ciphertext';
+
+  const cipher = $<HTMLTextAreaElement>('ciphertext').value.trim();
+  const plainEl = $<HTMLTextAreaElement>('plaintext');
+
+  clearPill('cipher-status');
+
+  if (!cipher) {
+    isSyncing = true;
+    plainEl.value = '';
+    isSyncing = false;
+    clearPill('plain-status');
+    return;
+  }
+
+  if (!myKeyPair) return;
+
+  try {
+    const decrypted = decryptMessage(myKeyPair.secretKey, cipher);
+    isSyncing = true;
+    plainEl.value = decrypted;
+    isSyncing = false;
+    setPill('plain-status', 'ok', (tr) => tr.statusDecrypted);
+  } catch {
+    isSyncing = true;
+    plainEl.value = '';
+    isSyncing = false;
+    clearPill('plain-status');
+    setPill('cipher-status', 'err', (tr) => tr.statusDecryptFailed);
+  }
 }
 
 function applyLocale(locale: Locale): void {
@@ -60,114 +218,26 @@ function applyLocale(locale: Locale): void {
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n as keyof Translations | undefined;
     if (!key) return;
-    const val = tr[key];
-    if (typeof val === 'string') {
-      el.textContent = val;
-    }
+    el.textContent = tr[key];
   });
 
-  document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]').forEach((el) => {
+  document.querySelectorAll<HTMLTextAreaElement>('[data-i18n-placeholder]').forEach((el) => {
     const key = el.dataset.i18nPlaceholder as keyof Translations | undefined;
     if (!key) return;
-    const val = tr[key];
-    if (typeof val === 'string') {
-      el.placeholder = val;
-    }
+    el.placeholder = tr[key];
   });
 
-  renderIdentity();
+  renderMyKey();
 
-  if (lastEncStats) {
-    $('enc-meta').textContent = tr.msgEncMeta(lastEncStats.chars, lastEncStats.ms);
-  }
-
-  for (const [id, entry] of activeStatuses.entries()) {
+  for (const [id, entry] of pillState.entries()) {
     const el = $(id);
-    el.className = `status show ${entry.type}`;
+    el.className = `pill ${entry.kind}`;
     el.textContent = entry.render(tr);
+    el.title = entry.title ?? '';
   }
 }
 
-async function copyText(
-  text: string,
-  statusId: string,
-  getLabel: (tr: Translations) => string,
-): Promise<void> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    showStatus(statusId, 'ok', (tr) => tr.msgCopied(getLabel(tr)));
-  } catch {
-    showStatus(statusId, 'err', (tr) => tr.msgCopyFailed(getLabel(tr)));
-  }
-}
-
-function downloadText(filename: string, content: string): void {
-  const blob = new Blob([content + '\n'], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function renderIdentity(): void {
-  const tr = t();
-  const dot = $('id-dot');
-  const label = $('id-label');
-  const fp = $('id-fp');
-  const clearBtn = $('btn-clear-mem');
-  const activeSection = $('active-key-section');
-
-  if (!activeKeyPair) {
-    dot.classList.remove('active');
-    label.textContent = tr.idUnloaded;
-    fp.textContent = tr.idUnloadedSub;
-    clearBtn.classList.add('hidden');
-    activeSection.classList.add('hidden');
-    ($('my-pubkey') as HTMLTextAreaElement).value = '';
-    ($('exported-priv') as HTMLTextAreaElement).value = '';
-    $('exported-priv-wrap').classList.add('hidden');
-    return;
-  }
-
-  dot.classList.add('active');
-  label.textContent = tr.idLoaded;
-  fp.textContent = activeKeyPair.fingerprint.short;
-  clearBtn.classList.remove('hidden');
-  activeSection.classList.remove('hidden');
-
-  $('my-fp-short').textContent = activeKeyPair.fingerprint.short;
-  $('my-fp-full').textContent = `SHA-256: ${activeKeyPair.fingerprint.full}`;
-  ($('my-pubkey') as HTMLTextAreaElement).value = activeKeyPair.publicKeyArmor;
-  $('my-pub-meta').textContent = tr.msgPubMeta(
-    activeKeyPair.publicKey.length,
-    activeKeyPair.publicKeyArmor.length,
-  );
-}
-
-function setActiveKeyPair(next: KeyPair | null): void {
-  if (activeKeyPair) {
-    zeroize(activeKeyPair.secretKey);
-  }
-  activeKeyPair = next;
-  renderIdentity();
-}
-
-function initLanguageSwitcher(): void {
+function init(): void {
   document.querySelectorAll<HTMLButtonElement>('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const lang = btn.dataset.lang as Locale | undefined;
@@ -176,269 +246,122 @@ function initLanguageSwitcher(): void {
       }
     });
   });
-}
 
-function initTabs(): void {
-  const buttons = document.querySelectorAll<HTMLButtonElement>('.tab-btn');
-  const panels = document.querySelectorAll<HTMLElement>('.panel');
-
-  buttons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      buttons.forEach((b) => b.classList.toggle('active', b === btn));
-      panels.forEach((p) => p.classList.toggle('active', p.id === `panel-${target}`));
-    });
+  // Top-Left: My Public Key
+  $<HTMLButtonElement>('btn-new-key').addEventListener('click', regenerateKeyPair);
+  $<HTMLButtonElement>('btn-copy-my-pub').addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (myKeyPair && await copyToClipboard(myKeyPair.publicKeyArmor)) {
+      flashCopied(btn);
+    }
   });
-}
-
-function initKeysTab(): void {
-  $('btn-keygen').addEventListener('click', () => {
-    clearStatus('keys-status');
-    const t0 = performance.now();
-    const kp = generateKeyPair();
-    const elapsed = Math.max(1, Math.round(performance.now() - t0));
-    setActiveKeyPair(kp);
-    ($('exported-priv') as HTMLTextAreaElement).value = '';
-    $('exported-priv-wrap').classList.add('hidden');
-    showStatus('keys-status', 'ok', (tr) => tr.msgKeygenOk(elapsed));
-  });
-
-  $('btn-clear-mem').addEventListener('click', () => {
-    setActiveKeyPair(null);
-    ($('dec-plaintext') as HTMLTextAreaElement).value = '';
-    $('dec-output-wrap').classList.add('hidden');
-    showStatus('keys-status', 'info', (tr) => tr.msgClearedMem);
-  });
-
-  $('btn-copy-fp').addEventListener('click', () => {
-    if (activeKeyPair) {
-      void copyText(activeKeyPair.fingerprint.short, 'keys-status', (tr) => tr.labelFingerprint);
+  $<HTMLButtonElement>('my-fp').addEventListener('click', async () => {
+    if (!myKeyPair) return;
+    const fpEl = $<HTMLButtonElement>('my-fp');
+    if (await copyToClipboard(myKeyPair.fingerprint.short)) {
+      fpEl.textContent = t().btnCopied;
+      window.setTimeout(() => {
+        if (myKeyPair) fpEl.textContent = myKeyPair.fingerprint.short;
+      }, 1200);
     }
   });
 
-  $('btn-copy-pub').addEventListener('click', () => {
-    if (activeKeyPair) {
-      void copyText(activeKeyPair.publicKeyArmor, 'keys-status', (tr) => tr.labelPublicKey);
+  // Top-Right: Peer Public Key
+  const peerPubEl = $<HTMLTextAreaElement>('peer-pub');
+  const handlePeerChange = (): void => {
+    parsePeerKeyInput();
+    if (peerPubArmor && $<HTMLTextAreaElement>('plaintext').value && lastEditSource !== 'ciphertext') {
+      syncFromPlaintext();
+    } else if (!peerPubArmor && lastEditSource === 'plaintext' && $<HTMLTextAreaElement>('plaintext').value) {
+      syncFromPlaintext();
     }
-  });
+  };
+  peerPubEl.addEventListener('input', handlePeerChange);
 
-  $('btn-dl-pub').addEventListener('click', () => {
-    if (activeKeyPair) {
-      const tag = activeKeyPair.fingerprint.short.slice(0, 9).toLowerCase();
-      downloadText(`pqenc-${tag}.pub`, activeKeyPair.publicKeyArmor);
-    }
-  });
-
-  $('btn-export-priv').addEventListener('click', async () => {
-    if (!activeKeyPair) return;
-    const passInput = $('export-pass') as HTMLInputElement;
-    const passphrase = passInput.value;
-    if (passphrase.length < 8) {
-      showStatus('keys-status', 'err', (tr) => tr.msgExportPassTooShort);
-      return;
-    }
-    const btn = $('btn-export-priv') as HTMLButtonElement;
-    btn.disabled = true;
-    showStatus('keys-status', 'info', (tr) => tr.msgExporting);
+  $<HTMLButtonElement>('btn-paste-peer-pub').addEventListener('click', async () => {
     try {
-      const armored = await exportPrivateKey(activeKeyPair.secretKey, passphrase);
-      ($('exported-priv') as HTMLTextAreaElement).value = armored;
-      $('exported-priv-wrap').classList.remove('hidden');
-      passInput.value = '';
-      showStatus('keys-status', 'ok', (tr) => tr.msgExportOk);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : '';
-      showStatus('keys-status', 'err', (tr) => (detail ? `${tr.msgExportFail} (${detail})` : tr.msgExportFail));
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  $('btn-copy-priv').addEventListener('click', () => {
-    const val = ($('exported-priv') as HTMLTextAreaElement).value;
-    if (val) void copyText(val, 'keys-status', (tr) => tr.labelPrivateKey);
-  });
-
-  $('btn-dl-priv').addEventListener('click', () => {
-    const val = ($('exported-priv') as HTMLTextAreaElement).value;
-    if (val && activeKeyPair) {
-      const tag = activeKeyPair.fingerprint.short.slice(0, 9).toLowerCase();
-      downloadText(`pqenc-${tag}.key`, val);
-    }
-  });
-
-  $('btn-load-keyfile').addEventListener('click', () => {
-    ($('file-key-input') as HTMLInputElement).click();
-  });
-
-  $('file-key-input').addEventListener('change', async (e) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    ($('import-priv') as HTMLTextAreaElement).value = text.trim();
-    input.value = '';
-    const fileName = file.name;
-    showStatus('import-status', 'info', (tr) => tr.msgLoadedKeyFile(fileName));
-  });
-
-  $('btn-import-priv').addEventListener('click', async () => {
-    const armor = ($('import-priv') as HTMLTextAreaElement).value;
-    const passInput = $('import-pass') as HTMLInputElement;
-    const passphrase = passInput.value;
-
-    if (!armor.trim()) {
-      showStatus('import-status', 'err', (tr) => tr.msgImportNeedArmor);
-      return;
-    }
-    if (!passphrase) {
-      showStatus('import-status', 'err', (tr) => tr.msgImportNeedPass);
-      return;
-    }
-
-    const btn = $('btn-import-priv') as HTMLButtonElement;
-    btn.disabled = true;
-    showStatus('import-status', 'info', (tr) => tr.msgImporting);
-    try {
-      const kp = await importPrivateKey(armor, passphrase);
-      setActiveKeyPair(kp);
-      passInput.value = '';
-      const shortFp = kp.fingerprint.short;
-      showStatus('import-status', 'ok', (tr) => tr.msgImportOk(shortFp));
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : '';
-      showStatus('import-status', 'err', (tr) => (detail ? `${tr.msgImportFail} (${detail})` : tr.msgImportFail));
-    } finally {
-      btn.disabled = false;
-    }
-  });
-}
-
-function initEncryptTab(): void {
-  const pubInput = $('enc-recipient-pub') as HTMLTextAreaElement;
-  const fpBox = $('enc-fp-box');
-  const fpShort = $('enc-fp-short');
-  const fpFull = $('enc-fp-full');
-
-  pubInput.addEventListener('input', () => {
-    const raw = pubInput.value.trim();
-    if (!raw) {
-      fpBox.classList.add('hidden');
-      clearStatus('enc-status');
-      return;
-    }
-    try {
-      const { fingerprint } = parsePublicKey(raw);
-      fpShort.textContent = fingerprint.short;
-      fpFull.textContent = `SHA-256: ${fingerprint.full}`;
-      fpBox.classList.remove('hidden');
-      clearStatus('enc-status');
+      if (navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          peerPubEl.value = text.trim();
+          handlePeerChange();
+          return;
+        }
+      }
     } catch {
-      fpBox.classList.add('hidden');
+      // Clipboard read may be unavailable on file://; focus so user can paste manually.
+    }
+    peerPubEl.focus();
+  });
+
+  $<HTMLButtonElement>('btn-clear-peer-pub').addEventListener('click', () => {
+    peerPubEl.value = '';
+    handlePeerChange();
+  });
+
+  // Bottom-Left: Plaintext -> Ciphertext live sync
+  const plainEl = $<HTMLTextAreaElement>('plaintext');
+  plainEl.addEventListener('input', () => {
+    if (isSyncing) return;
+    window.clearTimeout(plainTimer);
+    plainTimer = window.setTimeout(syncFromPlaintext, 60);
+  });
+
+  $<HTMLButtonElement>('btn-copy-plain').addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (await copyToClipboard(plainEl.value)) {
+      flashCopied(btn);
     }
   });
 
-  $('btn-encrypt').addEventListener('click', () => {
-    clearStatus('enc-status');
-    const pubArmor = pubInput.value.trim();
-    const plaintext = ($('enc-plaintext') as HTMLTextAreaElement).value;
+  $<HTMLButtonElement>('btn-clear-plain').addEventListener('click', () => {
+    window.clearTimeout(plainTimer);
+    window.clearTimeout(cipherTimer);
+    isSyncing = true;
+    plainEl.value = '';
+    $<HTMLTextAreaElement>('ciphertext').value = '';
+    isSyncing = false;
+    lastEditSource = null;
+    clearPill('plain-status');
+    clearPill('cipher-status');
+  });
 
-    if (!pubArmor) {
-      showStatus('enc-status', 'err', (tr) => tr.msgEncNeedPub);
-      return;
-    }
-    if (!plaintext) {
-      showStatus('enc-status', 'err', (tr) => tr.msgEncNeedPlain);
-      return;
-    }
+  // Bottom-Right: Ciphertext -> Plaintext live sync
+  const cipherEl = $<HTMLTextAreaElement>('ciphertext');
+  cipherEl.addEventListener('input', () => {
+    if (isSyncing) return;
+    window.clearTimeout(cipherTimer);
+    cipherTimer = window.setTimeout(syncFromCiphertext, 40);
+  });
 
-    try {
-      const t0 = performance.now();
-      const { fingerprint } = parsePublicKey(pubArmor);
-      const armored = encryptMessage(pubArmor, plaintext);
-      const elapsed = Math.max(1, Math.round(performance.now() - t0));
-
-      ($('enc-ciphertext') as HTMLTextAreaElement).value = armored;
-      $('enc-output-wrap').classList.remove('hidden');
-      lastEncStats = { chars: armored.length, ms: elapsed };
-      $('enc-meta').textContent = t().msgEncMeta(armored.length, elapsed);
-      const shortFp = fingerprint.short;
-      showStatus('enc-status', 'ok', (tr) => tr.msgEncOk(shortFp));
-    } catch (err) {
-      $('enc-output-wrap').classList.add('hidden');
-      lastEncStats = null;
-      const detail = err instanceof Error ? err.message : '';
-      showStatus('enc-status', 'err', (tr) => (detail ? `${tr.msgEncFail} (${detail})` : tr.msgEncFail));
+  $<HTMLButtonElement>('btn-copy-cipher').addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (await copyToClipboard(cipherEl.value)) {
+      flashCopied(btn);
     }
   });
 
-  $('btn-copy-ct').addEventListener('click', () => {
-    const val = ($('enc-ciphertext') as HTMLTextAreaElement).value;
-    if (val) void copyText(val, 'enc-status', (tr) => tr.labelCiphertext);
+  $<HTMLButtonElement>('btn-clear-cipher').addEventListener('click', () => {
+    window.clearTimeout(plainTimer);
+    window.clearTimeout(cipherTimer);
+    isSyncing = true;
+    cipherEl.value = '';
+    plainEl.value = '';
+    isSyncing = false;
+    lastEditSource = null;
+    clearPill('plain-status');
+    clearPill('cipher-status');
   });
 
-  $('btn-enc-clear').addEventListener('click', () => {
-    ($('enc-plaintext') as HTMLTextAreaElement).value = '';
-    ($('enc-ciphertext') as HTMLTextAreaElement).value = '';
-    $('enc-output-wrap').classList.add('hidden');
-    lastEncStats = null;
-    clearStatus('enc-status');
+  window.addEventListener('beforeunload', () => {
+    if (myKeyPair) {
+      zeroize(myKeyPair.secretKey);
+      myKeyPair = null;
+    }
   });
+
+  regenerateKeyPair();
+  applyLocale(currentLocale);
 }
 
-function initDecryptTab(): void {
-  $('btn-decrypt').addEventListener('click', () => {
-    clearStatus('dec-status');
-    if (!activeKeyPair) {
-      showStatus('dec-status', 'err', (tr) => tr.msgDecNeedKey);
-      return;
-    }
-
-    const ct = ($('dec-ciphertext') as HTMLTextAreaElement).value.trim();
-    if (!ct) {
-      showStatus('dec-status', 'err', (tr) => tr.msgDecNeedCt);
-      return;
-    }
-
-    try {
-      const t0 = performance.now();
-      const plaintext = decryptMessage(activeKeyPair.secretKey, ct);
-      const elapsed = Math.max(1, Math.round(performance.now() - t0));
-
-      ($('dec-plaintext') as HTMLTextAreaElement).value = plaintext;
-      $('dec-output-wrap').classList.remove('hidden');
-      showStatus('dec-status', 'ok', (tr) => tr.msgDecOk(elapsed));
-    } catch (err) {
-      ($('dec-plaintext') as HTMLTextAreaElement).value = '';
-      $('dec-output-wrap').classList.add('hidden');
-      const detail = err instanceof Error ? err.message : '';
-      showStatus('dec-status', 'err', (tr) => (detail ? `${tr.msgDecFail} (${detail})` : tr.msgDecFail));
-    }
-  });
-
-  $('btn-copy-pt').addEventListener('click', () => {
-    const val = ($('dec-plaintext') as HTMLTextAreaElement).value;
-    if (val) void copyText(val, 'dec-status', (tr) => tr.labelPlaintext);
-  });
-
-  $('btn-dec-clear').addEventListener('click', () => {
-    ($('dec-ciphertext') as HTMLTextAreaElement).value = '';
-    ($('dec-plaintext') as HTMLTextAreaElement).value = '';
-    $('dec-output-wrap').classList.add('hidden');
-    clearStatus('dec-status');
-  });
-}
-
-window.addEventListener('beforeunload', () => {
-  if (activeKeyPair) {
-    zeroize(activeKeyPair.secretKey);
-    activeKeyPair = null;
-  }
-});
-
-initLanguageSwitcher();
-initTabs();
-initKeysTab();
-initEncryptTab();
-initDecryptTab();
-applyLocale(currentLocale);
+init();
