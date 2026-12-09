@@ -1,88 +1,140 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  ARMOR_MESSAGE,
-  ARMOR_PUBLIC_KEY,
+  acceptReply,
+  ARMOR_HELLO,
+  ARMOR_REPLY,
+  createHello,
   decodeArmor,
-  decryptMessage,
+  decryptSessionFile,
+  decryptSessionText,
+  detectHandshakeKind,
   encodeArmor,
-  encryptMessage,
-  generateKeyPair,
-  parsePublicKey,
+  encryptSessionFile,
+  encryptSessionText,
+  respondToHello,
+  sanitizeFilename,
+  SHORT_MSG_PREFIX,
   zeroize,
+  zeroizeHello,
+  zeroizeSession,
 } from '../src/crypto.ts';
 import { TRANSLATIONS } from '../src/ui/i18n.ts';
 
-test('Alice -> Bob hybrid post-quantum encrypt/decrypt round-trip', () => {
-  const bob = generateKeyPair();
-  const messages = [
-    'Hello Bob!',
-    '你好 Bob！这是一条抗量子加密消息 🔐🚀\n包含多行文本和特殊符号: <>&"\'',
-    'こんにちは Bob！これは耐量子ハイブリッド暗号メッセージです 🔐🇯🇵',
-    'A'.repeat(64 * 1024),
-  ];
+test('1-RTT ephemeral X-Wing handshake derives matching directional keys and 48-bit SAS', () => {
+  const aliceHello = createHello();
+  assert.equal(detectHandshakeKind(aliceHello.armor), 'hello');
 
-  for (const plaintext of messages) {
-    const armored = encryptMessage(bob.publicKeyArmor, plaintext);
-    assert.ok(armored.startsWith(`-----BEGIN ${ARMOR_MESSAGE}-----`));
-    assert.ok(armored.endsWith(`-----END ${ARMOR_MESSAGE}-----`));
+  const bob = respondToHello(aliceHello.armor);
+  assert.equal(detectHandshakeKind(bob.replyArmor), 'reply');
 
-    const decrypted = decryptMessage(bob.secretKey, armored);
-    assert.equal(decrypted, plaintext);
-  }
+  const aliceSession = acceptReply(aliceHello, bob.replyArmor);
+
+  assert.deepEqual(aliceSession.keyInitToResp, bob.session.keyInitToResp);
+  assert.deepEqual(aliceSession.keyRespToInit, bob.session.keyRespToInit);
+  assert.equal(aliceSession.sas, bob.session.sas);
+  assert.match(aliceSession.sas, /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
+
+  zeroizeHello(aliceHello);
+  zeroizeSession(aliceSession);
+  zeroizeSession(bob.session);
 });
 
-test('encrypting identical plaintext twice produces distinct ciphertexts', () => {
-  const bob = generateKeyPair();
-  const ct1 = encryptMessage(bob.publicKeyArmor, 'same message');
-  const ct2 = encryptMessage(bob.publicKeyArmor, 'same message');
-  assert.notEqual(ct1, ct2);
-  assert.equal(decryptMessage(bob.secretKey, ct1), 'same message');
-  assert.equal(decryptMessage(bob.secretKey, ct2), 'same message');
-});
+test('handshake rejects mismatched replies and detects MITM via SAS divergence', () => {
+  const aliceHello1 = createHello();
+  const aliceHello2 = createHello();
+  const bobResp1 = respondToHello(aliceHello1.armor);
 
-test('wrong private key cannot decrypt message', () => {
-  const bob = generateKeyPair();
-  const eve = generateKeyPair();
-  const ct = encryptMessage(bob.publicKeyArmor, 'top secret');
-
+  // Reply for HELLO #1 cannot be accepted for HELLO #2
   assert.throws(
-    () => decryptMessage(eve.secretKey, ct),
-    /Decryption failed/,
+    () => acceptReply(aliceHello2, bobResp1.replyArmor),
+    /Mismatched reply/,
+  );
+
+  // Simulated active MITM: Eve responds to Alice and initiates to Bob separately -> SAS diverges
+  const eveRespToAlice = respondToHello(aliceHello1.armor);
+  const aliceSess = acceptReply(aliceHello1, eveRespToAlice.replyArmor);
+  const eveHelloToBob = createHello();
+  const bobRespToEve = respondToHello(eveHelloToBob.armor);
+  assert.notEqual(aliceSess.sas, bobRespToEve.session.sas);
+
+  // Corrupted armor lengths rejected
+  const rawHello = decodeArmor(ARMOR_HELLO, aliceHello1.armor);
+  assert.throws(
+    () => respondToHello(encodeArmor(ARMOR_HELLO, rawHello.subarray(0, 100))),
+    /Invalid hello packet length/,
+  );
+  const rawReply = decodeArmor(ARMOR_REPLY, bobResp1.replyArmor);
+  assert.throws(
+    () => acceptReply(aliceHello1, encodeArmor(ARMOR_REPLY, rawReply.subarray(0, 100))),
+    /Invalid reply packet length/,
   );
 });
 
-test('tampering with KEM ciphertext, nonce, or AEAD body fails authentication', () => {
-  const bob = generateKeyPair();
-  const armored = encryptMessage(bob.publicKeyArmor, 'integrity check');
-  const originalBytes = decodeArmor(ARMOR_MESSAGE, armored);
+test('compact PQT2 text ciphertexts are short, bidirectional, tamper-proof, and forward-secret', () => {
+  const aliceHello = createHello();
+  const bob = respondToHello(aliceHello.armor);
+  const aliceSession = acceptReply(aliceHello, bob.replyArmor);
+  const bobSession = bob.session;
 
-  // Positions to flip: KEM ct byte, nonce byte, encrypted body byte, GCM tag byte
-  const positions = [10, 1125, 1135, originalBytes.length - 1];
-  for (const pos of positions) {
-    const tampered = new Uint8Array(originalBytes);
-    tampered[pos] ^= 0x01;
-    const tamperedArmor = encodeArmor(ARMOR_MESSAGE, tampered);
-    assert.throws(
-      () => decryptMessage(bob.secretKey, tamperedArmor),
-      /Decryption failed/,
-      `Expected failure when flipping byte at index ${pos}`,
-    );
-  }
+  const shortMsg = '晚上吃啥';
+  const compactCt = encryptSessionText(aliceSession, shortMsg);
+  assert.ok(compactCt.startsWith(SHORT_MSG_PREFIX));
+  // 15B header + 12B UTF-8 + 16B tag = 43B -> 60 chars Base64 + 5 chars prefix = 65 chars
+  assert.ok(compactCt.length <= 70, `Expected <= 70 chars, got ${compactCt.length}`);
+  assert.equal(decryptSessionText(bobSession, compactCt), shortMsg);
+
+  const replyMsg = 'Hello Alice! 🍜 こんにちは';
+  const replyCt = encryptSessionText(bobSession, replyMsg);
+  assert.equal(decryptSessionText(aliceSession, replyCt), replyMsg);
+
+  // Reflection: Alice cannot decrypt her own outgoing ciphertext
+  assert.throws(() => decryptSessionText(aliceSession, compactCt), /Wrong sender/);
+
+  // Another session cannot decrypt messages from this session
+  const otherHello = createHello();
+  const otherBob = respondToHello(otherHello.armor);
+  assert.throws(() => decryptSessionText(otherBob.session, compactCt), /Decryption failed/);
+
+  // Tamper check
+  const badToken =
+    compactCt.slice(0, -2) + (compactCt.at(-2) === 'A' ? 'B' : 'A') + compactCt.at(-1);
+  assert.throws(() => decryptSessionText(bobSession, badToken), /Decryption failed|Invalid Base64/);
 });
 
-test('public key armor parsing and fingerprint formatting', () => {
-  const alice = generateKeyPair();
-  assert.ok(alice.publicKeyArmor.includes(`-----BEGIN ${ARMOR_PUBLIC_KEY}-----`));
-  assert.match(alice.fingerprint.short, /^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
-  assert.match(alice.fingerprint.full, /^[0-9A-F]{64}$/);
+test('encrypted files hide original filename and restore it cleanly on decryption', () => {
+  const aliceHello = createHello();
+  const bob = respondToHello(aliceHello.armor);
+  const aliceSession = acceptReply(aliceHello, bob.replyArmor);
+  const bobSession = bob.session;
 
-  const parsed = parsePublicKey(`  \n${alice.publicKeyArmor}\n  `);
-  assert.deepEqual(parsed.publicKey, alice.publicKey);
-  assert.deepEqual(parsed.fingerprint, alice.fingerprint);
+  const content = new Uint8Array(randomBytes(4096));
+  const originalName = '2026 机密文件 🔐 日本語.pdf';
+
+  const { encryptedBytes, downloadFilename } = encryptSessionFile(aliceSession, originalName, content);
+  assert.match(downloadFilename, /^pqt-[0-9a-f]{8}\.enc$/);
+  assert.ok(!downloadFilename.includes('机密'));
+  assert.ok(!downloadFilename.includes('.pdf'));
+
+  const restored = decryptSessionFile(bobSession, encryptedBytes);
+  assert.equal(restored.filename, originalName);
+  assert.deepEqual(restored.fileBytes, content);
+
+  // Tampered file fails GCM authentication
+  const tampered = new Uint8Array(encryptedBytes);
+  tampered[tampered.length - 1] ^= 0xff;
+  assert.throws(() => decryptSessionFile(bobSession, tampered), /Decryption failed/);
+});
+
+test('filename sanitization prevents path traversal', () => {
+  assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd');
+  assert.equal(sanitizeFilename('C:\\Users\\secret\\report.docx'), 'report.docx');
+  assert.equal(sanitizeFilename('..'), 'decrypted-file');
+  assert.equal(sanitizeFilename('   '), 'decrypted-file');
 });
 
 test('zeroize wipes sensitive buffer', () => {

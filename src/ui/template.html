@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';" />
-  <title>PQTmp — Offline Post-Quantum Encryption</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
+  <title>PQTmp — Offline Ephemeral Post-Quantum Encryption</title>
   <style>/*__INLINE_CSS__*/</style>
 </head>
 <body>
@@ -12,7 +12,7 @@
     <header>
       <div class="brand">
         <h1>PQTmp</h1>
-        <span class="spec-badge" data-i18n="headerBadge">X-Wing (X25519 + ML-KEM-768) · AES-256-GCM · Offline</span>
+        <span class="spec-badge" data-i18n="headerBadge">1-RTT X-Wing (X25519 + ML-KEM-768) · Compact AES-256-GCM · Offline</span>
       </div>
 
       <div class="lang-switch" role="group" aria-label="Language selector">
@@ -22,39 +22,45 @@
       </div>
     </header>
 
-    <main class="grid">
-      <!-- Top-Left: My Public Key -->
-      <section class="pane">
+    <div id="sas-bar" class="sas-bar hidden">
+      <span class="sas-bar-label" data-i18n="sasBarLabel">Session Verification Code (compare out-of-band to rule out MITM):</span>
+      <button id="sas-code" class="sas-code-btn" type="button"></button>
+    </div>
+
+    <!-- Row 1: 1-RTT Ephemeral Handshake -->
+    <section class="grid-2">
+      <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 class="pane-title" data-i18n="myPubTitle">My Public Key</h2>
-            <button id="my-fp" class="pill fp" type="button"></button>
+            <h2 class="pane-title" data-i18n="myHandshakeTitle">My Handshake</h2>
+            <span id="my-hs-status" class="pill info"></span>
           </div>
           <div class="pane-actions">
-            <button id="btn-copy-my-pub" class="btn" type="button" data-i18n="btnCopy">Copy</button>
-            <button id="btn-new-key" class="btn" type="button" data-i18n="btnNew">New</button>
+            <button id="btn-copy-my-hs" class="btn" type="button" data-i18n="btnCopy">Copy</button>
+            <button id="btn-new-session" class="btn" type="button" data-i18n="btnNew">New Session</button>
           </div>
         </div>
-        <textarea id="my-pub" readonly spellcheck="false"></textarea>
-      </section>
+        <textarea id="my-hs" class="key-area" readonly spellcheck="false"></textarea>
+      </div>
 
-      <!-- Top-Right: Peer Public Key -->
-      <section class="pane">
+      <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 class="pane-title" data-i18n="peerPubTitle">Peer Public Key</h2>
-            <span id="peer-status" class="pill hidden"></span>
+            <h2 class="pane-title" data-i18n="peerHandshakeTitle">Peer Handshake</h2>
+            <span id="peer-hs-status" class="pill hidden"></span>
           </div>
           <div class="pane-actions">
-            <button id="btn-paste-peer-pub" class="btn" type="button" data-i18n="btnPaste">Paste</button>
-            <button id="btn-clear-peer-pub" class="btn" type="button" data-i18n="btnClear">Clear</button>
+            <button id="btn-paste-peer-hs" class="btn" type="button" data-i18n="btnPaste">Paste</button>
+            <button id="btn-clear-peer-hs" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="peer-pub" spellcheck="false" data-i18n-placeholder="peerPubPlaceholder" placeholder="Paste peer PQENC PUBLIC KEY here..."></textarea>
-      </section>
+        <textarea id="peer-hs" class="key-area" spellcheck="false" data-i18n-placeholder="peerHandshakePlaceholder" placeholder="Paste peer PQTMP HELLO or PQTMP REPLY here..."></textarea>
+      </div>
+    </section>
 
-      <!-- Bottom-Left: Plaintext -->
-      <section class="pane">
+    <!-- Row 2: Live-Synced Compact Text Encryption / Decryption -->
+    <section class="grid-2">
+      <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
             <h2 class="pane-title" data-i18n="plaintextTitle">Plaintext</h2>
@@ -65,14 +71,13 @@
             <button id="btn-clear-plain" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="plaintext" class="plain" data-i18n-placeholder="plaintextPlaceholder" placeholder="Type or paste plaintext here — automatically encrypted to ciphertext..."></textarea>
-      </section>
+        <textarea id="plaintext" class="msg-area plain" data-i18n-placeholder="plaintextPlaceholder" placeholder="Type or paste plaintext — encrypts into a compact PQT2 ciphertext..."></textarea>
+      </div>
 
-      <!-- Bottom-Right: Ciphertext -->
-      <section class="pane">
+      <div class="pane">
         <div class="pane-head">
           <div class="pane-title-wrap">
-            <h2 class="pane-title" data-i18n="ciphertextTitle">Ciphertext</h2>
+            <h2 class="pane-title" data-i18n="ciphertextTitle">Compact Ciphertext (PQT2)</h2>
             <span id="cipher-status" class="pill hidden"></span>
           </div>
           <div class="pane-actions">
@@ -80,11 +85,34 @@
             <button id="btn-clear-cipher" class="btn" type="button" data-i18n="btnClear">Clear</button>
           </div>
         </div>
-        <textarea id="ciphertext" spellcheck="false" data-i18n-placeholder="ciphertextPlaceholder" placeholder="Encrypted output appears here, or paste received PQENC MESSAGE to decrypt..."></textarea>
-      </section>
-    </main>
+        <textarea id="ciphertext" class="msg-area" spellcheck="false" data-i18n-placeholder="ciphertextPlaceholder" placeholder="Compact PQT2:... ciphertext appears here, or paste peer ciphertext to decrypt..."></textarea>
+      </div>
+    </section>
 
-    <footer data-i18n="footerNotice">Zero network (CSP default-src 'none') · Ephemeral private key stays in memory only and is wiped on tab close · Verify fingerprints out-of-band.</footer>
+    <!-- Row 3: Encrypted Files (Hidden Filename) -->
+    <section class="pane">
+      <div class="pane-head">
+        <h2 class="pane-title" data-i18n="filesTitle">Encrypted Files (Filename Hidden)</h2>
+      </div>
+
+      <div class="drop-grid">
+        <div id="enc-file-drop" class="drop-zone" role="button" tabindex="0">
+          <div class="drop-title" data-i18n="encFileDropTitle">Encrypt File</div>
+          <div class="drop-hint" data-i18n="encFileDropHint">Drop or click any file → random .enc</div>
+          <input id="enc-file-input" type="file" class="hidden" />
+        </div>
+
+        <div id="dec-file-drop" class="drop-zone" role="button" tabindex="0">
+          <div class="drop-title" data-i18n="decFileDropTitle">Decrypt .enc File</div>
+          <div class="drop-hint" data-i18n="decFileDropHint">Drop or click .enc → restores filename</div>
+          <input id="dec-file-input" type="file" class="hidden" />
+        </div>
+      </div>
+
+      <div id="file-status" class="file-msg hidden"></div>
+    </section>
+
+    <footer data-i18n="footerNotice">Zero network (CSP default-src 'none') · Ephemeral session keys stay in RAM only and are wiped on tab close · Compare the 12-char session code out-of-band.</footer>
   </div>
 
   <script>/*__INLINE_JS__*/</script>

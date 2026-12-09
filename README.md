@@ -2,29 +2,20 @@
 
 **English** | [中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
-A minimal, auditable repository that builds a **single-file, zero-network, offline-capable** HTML tool (`dist/pqtmp.html`) for post-quantum hybrid asymmetric encrypted communication — featuring a clean 2×2 live-synced layout, ephemeral memory-only private keys, built-in EN/ZH/JA UI, and automatic system dark/light theme.
+A minimal, auditable repository that builds a **single-file, zero-network, offline-capable** HTML tool (`dist/pqtmp.html`) for ephemeral post-quantum hybrid encrypted communication — featuring a **1-RTT X-Wing handshake**, **compact `PQT2:` AES-256-GCM ciphertexts (~65 chars)**, **hidden-filename file encryption**, built-in EN/ZH/JA UI, and automatic system dark/light theme.
 
-## Cryptographic Design (`pqenc-v1`)
+## Cryptographic Design (`pqtmp-v2`)
 
-All cryptographic primitives come from audited, zero-dependency pure JS `@noble/*` libraries without relying on browser `crypto.subtle` (so opening `pqtmp.html` directly over `file://` works reliably across modern browsers):
+All cryptographic primitives come from audited, zero-dependency pure JS `@noble/*` libraries without relying on browser `crypto.subtle` (so opening `pqtmp.html` directly over `file://` works reliably across modern desktop and mobile browsers):
 
-- **Post-Quantum Hybrid KEM**: `X-Wing` (`X25519 + ML-KEM-768`, NIST FIPS 203 + RFC 7748 hybrid encapsulation via `@noble/post-quantum/hybrid`)
-  - Ephemeral private key seed: 32 bytes (memory-only, non-exportable, wiped on tab close or regeneration)
-  - Public key: 1,216 bytes (~1,624 chars in Base64 armor)
-  - KEM ciphertext overhead: 1,120 bytes
-- **Session Key Derivation**: `HKDF-SHA256` (bound to `SHA-256(kemCiphertext)` and domain separation label `pqenc-v1-xwing-aes256gcm`)
-- **Authenticated Encryption**: `AES-256-GCM` (authenticating protocol version, KEM ciphertext, and 12-byte random nonce as AAD)
-- **Browser Security Boundary**: Enforces strict CSP `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';` to block all external network requests; keys and plaintext are never written to `localStorage` or `Cookie`.
-
-## Layout & Usage
-
-Open `dist/pqtmp.html` offline in a browser (recommended: an **incognito window with extensions disabled**):
-
-- **Top-Left — My Public Key**: Generated automatically on open. Copy to share with your peer, click the short fingerprint badge to copy/verify out-of-band, or click **New** to rotate keys.
-- **Top-Right — Peer Public Key**: Paste your peer's `PQENC PUBLIC KEY` and verify its short fingerprint badge.
-- **Bottom-Left — Plaintext** ⇄ **Bottom-Right — Ciphertext**: Live bidirectional sync:
-  - Type or paste into **Plaintext** → automatically encrypts to **Ciphertext** using the peer's public key.
-  - Paste a received `PQENC MESSAGE` into **Ciphertext** → automatically decrypts to **Plaintext** using your ephemeral private key.
+- **1-RTT Post-Quantum Hybrid Handshake (`X-Wing`: `X25519 + ML-KEM-768`)**:
+  - Either party opens `pqtmp.html` and sends `PQTMP HELLO` (~1.6 KB); the peer pastes it to encapsulate a fresh `X-Wing` secret and send back `PQTMP REPLY` (~1.5 KB).
+  - Both derive identical RAM-only directional 256-bit AES session keys (`keyInitToResp` / `keyRespToInit`) via `HKDF-SHA256` bound to the full handshake transcript, plus a **48-bit (12-char) Session Verification Code (`SAS`)** to compare out-of-band against MITM attacks.
+- **Compact Forward-Secret Text (`PQT2:...`) & Hidden-Filename Files**:
+  - After the single handshake, every text message encrypts directly with `AES-256-GCM` using the RAM-only directional session key — short messages are only **~65 characters** instead of ~1,580 characters.
+  - Files pack `[filenameLen || UTF-8 filename || raw bytes]` inside `AES-256-GCM`, download as opaque random names (`pqt-xxxxxxxx.enc`), and restore the sanitized original filename on decryption.
+  - All ephemeral keys live strictly in RAM and are zeroized on tab close or clicking **New Session** (zero local secret files left behind).
+- **Browser Security Boundary**: Strict CSP `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none';`, zero `localStorage` / `Cookie`.
 
 ## Quick Start
 
@@ -39,29 +30,8 @@ pnpm build      # Build single-file dist/pqtmp.html and SHA-256 checksum
 
 ## Verify Release Artifacts
 
-Download `pqtmp.html`, `pqtmp.html.sha256`, and `pqtmp.html.asc` from GitHub Releases, then verify checksum, SLSA provenance, and GPG signature:
-
 ```bash
 shasum -a 256 -c pqtmp.html.sha256
 gh attestation verify pqtmp.html --repo pqenc/pqtmp
 gpg --verify pqtmp.html.asc pqtmp.html
-```
-
-## Project Structure
-
-```text
-├── .github/workflows/
-│   ├── ci.yml             # CI typecheck, tests, build, and checksum check
-│   └── release.yml        # Automated GitHub Release with SLSA provenance attestation
-├── src/
-│   ├── crypto.ts          # Standalone, DOM-free hybrid post-quantum crypto core
-│   └── ui/
-│       ├── i18n.ts        # Built-in EN / ZH / JA translations
-│       ├── template.html  # Minimal 2×2 HTML shell with strict CSP
-│       ├── styles.css     # Dark / light system-adaptive stylesheet
-│       └── app.ts         # Bidirectional live-sync UI controller
-├── scripts/
-│   └── build.ts           # Bundles into single-file dist/pqtmp.html + SHA-256
-└── test/
-    └── crypto.test.ts     # Native Node node:test unit tests
 ```
