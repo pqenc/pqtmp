@@ -33,7 +33,7 @@ export interface Translations {
 export const TRANSLATIONS: Record<Locale, Translations> = {
   en: {
     htmlLang: 'en',
-    pageTitle: 'PQEnc — Offline Post-Quantum Encryption',
+    pageTitle: 'PQTmp — Offline Post-Quantum Encryption',
     headerBadge: 'X-Wing (X25519 + ML-KEM-768) · AES-256-GCM · Offline',
 
     myPubTitle: 'My Public Key',
@@ -63,7 +63,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
 
   zh: {
     htmlLang: 'zh-CN',
-    pageTitle: 'PQEnc — 离线抗量子加密',
+    pageTitle: 'PQTmp — 离线抗量子加密',
     headerBadge: 'X-Wing (X25519 + ML-KEM-768) · AES-256-GCM · 纯离线',
 
     myPubTitle: '我的公钥',
@@ -93,7 +93,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
 
   ja: {
     htmlLang: 'ja',
-    pageTitle: 'PQEnc — オフライン耐量子暗号',
+    pageTitle: 'PQTmp — オフライン耐量子暗号',
     headerBadge: 'X-Wing (X25519 + ML-KEM-768) · AES-256-GCM · オフライン',
 
     myPubTitle: '自分の公開鍵',

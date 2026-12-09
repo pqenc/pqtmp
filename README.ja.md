@@ -1,8 +1,8 @@
-# PQEnc
+# PQTmp
 
 [English](./README.md) | [中文](./README.zh-CN.md) | **日本語**
 
-**単一ファイル・外部通信ゼロ・完全オフライン動作**の耐量子ハイブリッド公開鍵暗号ツール（`dist/pqenc.html`）をビルドするための、シンプルで監査可能なリポジトリです。2×2 リアルタイム双方向同期 UI、エクスポート不可の一時メモリ秘密鍵、英/中/日 UI、システム連動ダーク／ライトテーマを備えています。
+**単一ファイル・外部通信ゼロ・完全オフライン動作**の耐量子ハイブリッド公開鍵暗号ツール（`dist/pqtmp.html`）をビルドするための、シンプルで監査可能なリポジトリです。2×2 リアルタイム双方向同期 UI、エクスポート不可の一時メモリ秘密鍵、英/中/日 UI、システム連動ダーク／ライトテーマを備えています。
 
 ## 暗号設計（`pqenc-v1`）
 
@@ -18,7 +18,7 @@
 
 ## レイアウトと使い方
 
-`dist/pqenc.html` をブラウザでオフライン実行します（**拡張機能を無効にしたシークレットウィンドウ**を推奨）：
+`dist/pqtmp.html` をブラウザでオフライン実行します（**拡張機能を無効にしたシークレットウィンドウ**を推奨）：
 
 - **左上 — 自分の公開鍵**：ページを開くと自動で鍵ペアを生成。コピーして相手へ共有し、短縮フィンガープリントを別経路で照合します。**再生成**でいつでも鍵を更新できます。
 - **右上 — 相手の公開鍵**：相手の `PQENC PUBLIC KEY` を貼り付けると短縮フィンガープリントが表示されます。
@@ -34,17 +34,17 @@
 pnpm install
 pnpm test       # ユニットテストを実行
 pnpm typecheck  # TypeScript 型チェック
-pnpm build      # 単一ファイル dist/pqenc.html と SHA-256 チェックサムを生成
+pnpm build      # 単一ファイル dist/pqtmp.html と SHA-256 チェックサムを生成
 ```
 
 ## リリース成果物の検証
 
-GitHub Releases から `pqenc.html`、`pqenc.html.sha256`、`pqenc.html.asc` をダウンロードし、チェックサム・SLSA ビルド来歴・GPG 署名を検証できます：
+GitHub Releases から `pqtmp.html`、`pqtmp.html.sha256`、`pqtmp.html.asc` をダウンロードし、チェックサム・SLSA ビルド来歴・GPG 署名を検証できます：
 
 ```bash
-shasum -a 256 -c pqenc.html.sha256
-gh attestation verify pqenc.html --repo pqenc/pqenc-html
-gpg --verify pqenc.html.asc pqenc.html
+shasum -a 256 -c pqtmp.html.sha256
+gh attestation verify pqtmp.html --repo pqenc/pqtmp
+gpg --verify pqtmp.html.asc pqtmp.html
 ```
 
 ## プロジェクト構成
@@ -61,7 +61,7 @@ gpg --verify pqenc.html.asc pqenc.html
 │       ├── styles.css     # ダーク／ライト自動追従スタイルシート
 │       └── app.ts         # 双方向リアルタイム同期 UI コントローラ
 ├── scripts/
-│   └── build.ts           # 単一ファイル dist/pqenc.html + SHA-256 ビルドスクリプト
+│   └── build.ts           # 単一ファイル dist/pqtmp.html + SHA-256 ビルドスクリプト
 └── test/
     └── crypto.test.ts     # Node 標準 node:test ユニットテスト
 ```

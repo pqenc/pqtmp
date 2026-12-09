@@ -39,4 +39,4 @@ jobs:
       - name: Verify checksum
         run: |
           cd dist
-          sha256sum -c pqenc.html.sha256
+          sha256sum -c pqtmp.html.sha256

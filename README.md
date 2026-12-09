@@ -1,12 +1,12 @@
-# PQEnc
+# PQTmp
 
 **English** | [中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
-A minimal, auditable repository that builds a **single-file, zero-network, offline-capable** HTML tool (`dist/pqenc.html`) for post-quantum hybrid asymmetric encrypted communication — featuring a clean 2×2 live-synced layout, ephemeral memory-only private keys, built-in EN/ZH/JA UI, and automatic system dark/light theme.
+A minimal, auditable repository that builds a **single-file, zero-network, offline-capable** HTML tool (`dist/pqtmp.html`) for post-quantum hybrid asymmetric encrypted communication — featuring a clean 2×2 live-synced layout, ephemeral memory-only private keys, built-in EN/ZH/JA UI, and automatic system dark/light theme.
 
 ## Cryptographic Design (`pqenc-v1`)
 
-All cryptographic primitives come from audited, zero-dependency pure JS `@noble/*` libraries without relying on browser `crypto.subtle` (so opening `pqenc.html` directly over `file://` works reliably across modern browsers):
+All cryptographic primitives come from audited, zero-dependency pure JS `@noble/*` libraries without relying on browser `crypto.subtle` (so opening `pqtmp.html` directly over `file://` works reliably across modern browsers):
 
 - **Post-Quantum Hybrid KEM**: `X-Wing` (`X25519 + ML-KEM-768`, NIST FIPS 203 + RFC 7748 hybrid encapsulation via `@noble/post-quantum/hybrid`)
   - Ephemeral private key seed: 32 bytes (memory-only, non-exportable, wiped on tab close or regeneration)
@@ -18,7 +18,7 @@ All cryptographic primitives come from audited, zero-dependency pure JS `@noble/
 
 ## Layout & Usage
 
-Open `dist/pqenc.html` offline in a browser (recommended: an **incognito window with extensions disabled**):
+Open `dist/pqtmp.html` offline in a browser (recommended: an **incognito window with extensions disabled**):
 
 - **Top-Left — My Public Key**: Generated automatically on open. Copy to share with your peer, click the short fingerprint badge to copy/verify out-of-band, or click **New** to rotate keys.
 - **Top-Right — Peer Public Key**: Paste your peer's `PQENC PUBLIC KEY` and verify its short fingerprint badge.
@@ -34,17 +34,17 @@ Requirements: Node `>= 26`, pnpm `>= 12`.
 pnpm install
 pnpm test       # Run unit tests
 pnpm typecheck  # TypeScript type checking
-pnpm build      # Build single-file dist/pqenc.html and SHA-256 checksum
+pnpm build      # Build single-file dist/pqtmp.html and SHA-256 checksum
 ```
 
 ## Verify Release Artifacts
 
-Download `pqenc.html`, `pqenc.html.sha256`, and `pqenc.html.asc` from GitHub Releases, then verify checksum, SLSA provenance, and GPG signature:
+Download `pqtmp.html`, `pqtmp.html.sha256`, and `pqtmp.html.asc` from GitHub Releases, then verify checksum, SLSA provenance, and GPG signature:
 
 ```bash
-shasum -a 256 -c pqenc.html.sha256
-gh attestation verify pqenc.html --repo pqenc/pqenc-html
-gpg --verify pqenc.html.asc pqenc.html
+shasum -a 256 -c pqtmp.html.sha256
+gh attestation verify pqtmp.html --repo pqenc/pqtmp
+gpg --verify pqtmp.html.asc pqtmp.html
 ```
 
 ## Project Structure
@@ -61,7 +61,7 @@ gpg --verify pqenc.html.asc pqenc.html
 │       ├── styles.css     # Dark / light system-adaptive stylesheet
 │       └── app.ts         # Bidirectional live-sync UI controller
 ├── scripts/
-│   └── build.ts           # Bundles into single-file dist/pqenc.html + SHA-256
+│   └── build.ts           # Bundles into single-file dist/pqtmp.html + SHA-256
 └── test/
     └── crypto.test.ts     # Native Node node:test unit tests
 ```

@@ -41,26 +41,26 @@ jobs:
       - name: Verify checksum
         run: |
           cd dist
-          sha256sum -c pqenc.html.sha256
+          sha256sum -c pqtmp.html.sha256
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/pqenc.html
+          subject-path: dist/pqtmp.html
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          FULL_HASH=$(cut -d' ' -f1 dist/pqenc.html.sha256)
+          FULL_HASH=$(cut -d' ' -f1 dist/pqtmp.html.sha256)
           SHORT_HASH=$(printf '%s' "$FULL_HASH" | cut -c1-16 | tr '[:lower:]' '[:upper:]' | sed 's/.\{4\}/&-/g; s/-$//')
-          FILE_SIZE=$(wc -c < dist/pqenc.html | tr -d ' ')
+          FILE_SIZE=$(wc -c < dist/pqtmp.html | tr -d ' ')
 
           cat <<EOF > release-notes.md
           ### Offline Single-File HTML Artifact
 
-          - **File**: \`pqenc.html\` (${FILE_SIZE} bytes)
+          - **File**: \`pqtmp.html\` (${FILE_SIZE} bytes)
           - **SHA-256 (short)**: \`${SHORT_HASH}\`
           - **SHA-256 (full)**: \`${FULL_HASH}\`
 
@@ -68,16 +68,16 @@ jobs:
 
           \`\`\`bash
           # 1. Verify SHA-256 checksum (macOS / Linux)
-          shasum -a 256 -c pqenc.html.sha256
-          # or: sha256sum -c pqenc.html.sha256
+          shasum -a 256 -c pqtmp.html.sha256
+          # or: sha256sum -c pqtmp.html.sha256
 
           # 2. Verify SLSA build provenance attestation
-          gh attestation verify pqenc.html --repo ${{ github.repository }}
+          gh attestation verify pqtmp.html --repo ${{ github.repository }}
           \`\`\`
           EOF
 
           gh release create "$TAG_NAME" \
-            dist/pqenc.html \
-            dist/pqenc.html.sha256 \
+            dist/pqtmp.html \
+            dist/pqtmp.html.sha256 \
             --title "$TAG_NAME" \
             --notes-file release-notes.md

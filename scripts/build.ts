@@ -35,14 +35,14 @@ async function build(): Promise<void> {
     .replace('/*__INLINE_JS__*/', () => bundledJs);
 
   await mkdir(distDir, { recursive: true });
-  const outHtmlPath = path.join(distDir, 'pqenc.html');
-  const outHashPath = path.join(distDir, 'pqenc.html.sha256');
+  const outHtmlPath = path.join(distDir, 'pqtmp.html');
+  const outHashPath = path.join(distDir, 'pqtmp.html.sha256');
 
   const htmlBuffer = Buffer.from(html, 'utf8');
   const sha256Hex = createHash('sha256').update(htmlBuffer).digest('hex');
 
   await writeFile(outHtmlPath, htmlBuffer);
-  await writeFile(outHashPath, `${sha256Hex}  pqenc.html\n`, 'utf8');
+  await writeFile(outHashPath, `${sha256Hex}  pqtmp.html\n`, 'utf8');
 
   const sizeKb = (htmlBuffer.byteLength / 1024).toFixed(1);
   const shortHash = sha256Hex.slice(0, 16).toUpperCase().replace(/(.{4})(?=.)/g, '$1-');
